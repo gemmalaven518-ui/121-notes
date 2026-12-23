@@ -772,15 +772,6 @@
             grid.innerHTML = buildQuarterlyCardsHtml(qs);
         }
 
-        function updateActiveStat(statKey, value) {
-            const note = getActiveNote();
-            if (!note) return;
-            if (!note.stats) note.stats = {};
-            note.stats[statKey] = value === '' ? '' : parseFloat(value);
-            note.updatedAt = Date.now();
-            persistNotes(true, note);
-        }
-
         function updateWeekRangeBadge(dateStr) {
             const badge = document.getElementById('weekRangeBadge');
             if (!badge) return;
@@ -1426,10 +1417,18 @@
         window.initLiveHubView = initLiveHubView;
         window.notes = notes;
 
-        if (window.cloudSync && typeof window.cloudSync.init === 'function') {
-            window.cloudSync.init();
+        // Ensure the app always boots reliably on the main link
+        function bootApp() {
+            if (window.cloudSync && typeof window.cloudSync.init === 'function') {
+                window.cloudSync.init();
+            } else {
+                initApp();
+            }
+        }
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', () => setTimeout(bootApp, 0));
         } else {
-            window.addEventListener('load', () => window.cloudSync?.init ? window.cloudSync.init() : initApp());
+            setTimeout(bootApp, 0);
         }
     </script>
 </body>
