@@ -1,0 +1,885 @@
+<!-- ... existing code ... -->
+            <!-- Generated Link -->
+            <div class="space-y-2">
+                <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">Live Private Read-Only Link</label>
+                <div class="flex gap-2">
+                    <input id="shareLinkInput" type="text" readonly class="flex-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 outline-none select-all">
+                    <button onclick="copyShareLink()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0 transition-colors">Copy Link</button>
+                </div>
+                <p id="shareLinkHint" class="text-[11px] text-slate-400">This link connects directly to the live cloud record for the selected note(s) — updates you make appear automatically for the recipient, and no one else's notes are visible.</p>
+            </div>
+<!-- ... existing code ... -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, deleteDoc, collection, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Environment globals (provided automatically when hosted)
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = {
+            apiKey: "AIzaSyCgws8vSecfr8AkG-tKbjOM_ts1nN21ayE",
+            authDomain: "team-121-projects.firebaseapp.com",
+            databaseURL: "https://team-121-projects-default-rtdb.firebaseio.com",
+            projectId: "team-121-projects",
+            storageBucket: "team-121-projects.firebasestorage.app",
+            messagingSenderId: "409795590326",
+            appId: "1:409795590326:web:b16ee74c662a8915bece17",
+            measurementId: "G-6TGCPNLM8K"
+        };
+
+        let db = null;
+        let auth = null;
+        let currentUser = null;
+        let cloudReady = false;
+        let unsubscribeNotes = null;
+        let unsubscribeShared = null;
+
+        window.cloudSync = {
+            isReady: () => cloudReady && Boolean(currentUser),
+            getUserId: () => currentUser?.uid || null,
+            async saveNote(note) {
+                if (!cloudReady || !currentUser || !db) return;
+                try {
+                    const noteRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'notes', note.id);
+                    await setDoc(noteRef, note);
+                } catch (e) {
+                    console.error('Cloud save failed:', e);
+                }
+            },
+            async deleteNote(noteId) {
+                if (!cloudReady || !currentUser || !db) return;
+                try {
+                    const noteRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'notes', noteId);
+                    await deleteDoc(noteRef);
+                } catch (e) {
+                    console.error('Cloud delete failed:', e);
+                }
+            },
+            async publishLiveShare(shareId, payload) {
+                if (!cloudReady || !currentUser || !db) return false;
+                try {
+                    const shareRef = doc(db, 'artifacts', appId, 'public', 'data', 'shared_121s', shareId);
+                    await setDoc(shareRef, {
+                        ...payload,
+                        ownerId: currentUser.uid,
+                        updatedAt: Date.now()
+                    });
+                    return true;
+                } catch (e) {
+                    console.error('Failed to publish live share:', e);
+                    return false;
+                }
+            },
+            async publishLiveHub(hubId, payload) {
+                if (!cloudReady || !currentUser || !db) return false;
+                try {
+                    const hubRef = doc(db, 'artifacts', appId, 'public', 'data', 'shared_hubs', hubId);
+                    await setDoc(hubRef, {
+                        ...payload,
+                        ownerId: currentUser.uid,
+                        updatedAt: Date.now()
+                    });
+                    return true;
+                } catch (e) {
+                    console.error('Failed to publish live team hub:', e);
+                    return false;
+                }
+            },
+            subscribeLiveHub(hubId, onData, onError) {
+                if (!cloudReady || !currentUser || !db) return;
+                if (unsubscribeShared) unsubscribeShared();
+                const hubRef = doc(db, 'artifacts', appId, 'public', 'data', 'shared_hubs', hubId);
+                unsubscribeShared = onSnapshot(hubRef, (snap) => {
+                    if (snap.exists()) {
+                        onData(snap.data());
+                    } else if (onError) {
+                        onError('This live Team Hub link could not be found or has been removed.');
+                    }
+                }, (err) => {
+                    console.error('Live hub snapshot error:', err);
+                    if (onError) onError('Unable to load live Team Hub.');
+                });
+            },
+            subscribeLiveShare(shareId, onData, onError) {
+                if (!cloudReady || !currentUser || !db) return;
+                if (unsubscribeShared) unsubscribeShared();
+                const shareRef = doc(db, 'artifacts', appId, 'public', 'data', 'shared_121s', shareId);
+                unsubscribeShared = onSnapshot(shareRef, (snap) => {
+                    if (snap.exists()) {
+                        onData(snap.data());
+                    } else if (onError) {
+                        onError('This shared 121 note could not be found or has been removed.');
+                    }
+                }, (err) => {
+                    console.error('Live share snapshot error:', err);
+                    if (onError) onError('Unable to load live shared notes.');
+                });
+            },
+            async init() {
+                if (!firebaseConfig) {
+                    window.initApp();
+                    return;
+                }
+                try {
+                    const app = initializeApp(firebaseConfig);
+                    db = getFirestore(app);
+                    auth = getAuth(app);
+
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        await signInWithCustomToken(auth, __initial_auth_token);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                    currentUser = auth.currentUser;
+                    cloudReady = true;
+
+                    // If opened via a live share link (#live=...), subscribe in read-only mode
+                    if (window.location.hash && window.location.hash.startsWith('#live=')) {
+                        const shareId = window.location.hash.slice('#live='.length);
+                        window.initLiveSharedView(shareId);
+                        return;
+                    }
+
+                    // If opened via a live Team Hub link (#hub=...), subscribe to the live team dashboard
+                    if (window.location.hash && window.location.hash.startsWith('#hub=')) {
+                        const hubId = window.location.hash.slice('#hub='.length);
+                        window.initLiveHubView(hubId);
+                        return;
+                    }
+
+                    // Otherwise initialize main workspace and sync notes in real time
+                    window.initApp();
+                    const notesCol = collection(db, 'artifacts', appId, 'users', currentUser.uid, 'notes');
+                    unsubscribeNotes = onSnapshot(notesCol, (snapshot) => {
+                        const cloudNotes = [];
+                        snapshot.forEach(d => cloudNotes.push(d.data()));
+                        if (cloudNotes.length > 0) {
+                            cloudNotes.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+                            window.applyCloudNotes(cloudNotes);
+                        } else if (Array.isArray(window.notes) && window.notes.length > 0) {
+                            // Seed cloud with initial sample notes
+                            window.notes.forEach(n => window.cloudSync.saveNote(n));
+                        }
+                    }, (err) => {
+                        console.error('Cloud notes sync error:', err);
+                    });
+                } catch (e) {
+                    console.error('Cloud init failed, falling back to offline mode:', e);
+                    if (typeof window.initApp === 'function') window.initApp();
+                }
+            }
+        };
+    </script>
+
+    <script>
+        /* =========================================================
+         * STATE & CONFIGURATION
+         * ========================================================= */
+        const STORAGE_KEY = 'one_to_one_notes_v1';
+        const THEME_KEY = 'one_to_one_theme_v1';
+        let notes = [];
+        let activeNoteId = null;
+        let currentView = 'notes';
+        let saveIndicatorTimeout = null;
+
+        function getSampleNotes() {
+            return [
+                {
+                    id: 'note-sample-1',
+                    person: 'Alex Morgan',
+                    date: '2026-12-21',
+                    mood: 'great',
+                    topics: 'Reviewed Q4 targets, workload balance over the holiday period, and ideas for streamlining customer follow-ups.',
+                    wins: 'Hit highest weekly Inks/hr on the team and received two 5-star Trustpilot mentions by name.',
+                    nextDate: '2026-12-28',
+                    updatedAt: Date.now() - 86400000,
+                    stats: {
+                        inksPerHour: 14.5,
+                        trustpilotRequests: 28,
+                        trustpilotConversion: 21.4,
+                        chi: 92,
+                        complaintsOpened: 2,
+                        complaintsClosed: 4
+                    },
+                    goals: [
+                        { id: 'g-1', title: 'Maintain CHI above 90 for December', status: 'on_track', targetDate: '2026-12-31' },
+                        { id: 'g-2', title: 'Mentor new starter on complaint de-escalation', status: 'in_progress', targetDate: '2027-01-15' }
+                    ],
+                    actions: [
+                        { id: 'a-1', text: 'Share call summary template with the wider team', owner: 'Them', done: false },
+                        { id: 'a-2', text: 'Book shadowing session for Tuesday morning', owner: 'Me', done: true }
+                    ]
+                },
+                {
+                    id: 'note-sample-2',
+                    person: 'Jordan Taylor',
+                    date: '2026-12-21',
+                    mood: 'okay',
+                    topics: 'Discussed Trustpilot conversion dip this week and how to naturally weave review requests into wrap-up calls.',
+                    wins: 'Closed 3 long-standing complaints ahead of SLA.',
+                    nextDate: '2026-12-28',
+                    updatedAt: Date.now() - 172800000,
+                    stats: {
+                        inksPerHour: 11.8,
+                        trustpilotRequests: 19,
+                        trustpilotConversion: 15.8,
+                        chi: 84,
+                        complaintsOpened: 3,
+                        complaintsClosed: 3
+                    },
+                    goals: [
+                        { id: 'g-3', title: 'Lift Trustpilot conversion rate to 20%+', status: 'at_risk', targetDate: '2026-12-31' }
+                    ],
+                    actions: [
+                        { id: 'a-3', text: 'Practice new wrap-up script on next 10 calls', owner: 'Them', done: false }
+                    ]
+                }
+            ];
+        }
+
+        const MOODS = [
+            { value: 'great', emoji: '😊', label: 'Great' },
+            { value: 'good', emoji: '🙂', label: 'Good' },
+            { value: 'okay', emoji: '😐', label: 'Okay' },
+            { value: 'stressed', emoji: '😓', label: 'Stressed' },
+            { value: 'tough', emoji: '😔', label: 'Tough' }
+        ];
+
+        function buildMoodSelector() {
+            const container = document.getElementById('moodSelector');
+            if (!container) return;
+            container.innerHTML = MOODS.map(m => `
+                <button type="button" data-mood="${m.value}" onclick="setMood('${m.value}')"
+                    class="mood-btn flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-all border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700">
+                    <span class="text-base">${m.emoji}</span>
+                    <span>${m.label}</span>
+                </button>
+            `).join('');
+        }
+
+        function updateMoodUI(moodValue) {
+            document.querySelectorAll('.mood-btn').forEach(btn => {
+                const isActive = btn.dataset.mood === moodValue;
+                if (isActive) {
+                    btn.className = 'mood-btn flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all border-indigo-500 bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 ring-2 ring-indigo-500/20';
+                } else {
+                    btn.className = 'mood-btn flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-all border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700';
+                }
+            });
+        }
+
+        function setMood(moodValue) {
+            const note = getActiveNote();
+            if (!note) return;
+            note.mood = moodValue;
+            note.updatedAt = Date.now();
+            updateMoodUI(moodValue);
+            persistNotes(true, note);
+            renderNotesList();
+        }
+
+        function getActiveNote() {
+            return notes.find(n => n.id === activeNoteId) || null;
+        }
+
+        function populatePersonFilter() {
+            const select = document.getElementById('personFilter');
+            if (!select) return;
+            const current = select.value;
+            const people = [...new Set(notes.map(n => (n.person || '').trim()).filter(Boolean))].sort();
+            select.innerHTML = `<option value="">All people</option>` +
+                people.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+            if (people.includes(current)) select.value = current;
+        }
+
+        function renderNotesList() {
+            const list = document.getElementById('notesList');
+            if (!list) return;
+            const query = (document.getElementById('searchInput')?.value || '').toLowerCase().trim();
+            const personFilter = document.getElementById('personFilter')?.value || '';
+            const moodFilter = document.getElementById('moodFilter')?.value || '';
+
+            const filtered = notes.filter(n => {
+                if (personFilter && (n.person || '').trim() !== personFilter) return false;
+                if (moodFilter && n.mood !== moodFilter) return false;
+                if (query) {
+                    const haystack = [
+                        n.person, n.topics, n.wins, n.date,
+                        ...(n.goals || []).map(g => g.title),
+                        ...(n.actions || []).map(a => a.text)
+                    ].join(' ').toLowerCase();
+                    if (!haystack.includes(query)) return false;
+                }
+                return true;
+            }).sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.updatedAt || 0) - (a.updatedAt || 0));
+
+            if (filtered.length === 0) {
+                list.innerHTML = `<p class="text-xs text-slate-400 text-center py-8 px-4">No matching 121 notes found.</p>`;
+                return;
+            }
+
+            list.innerHTML = filtered.map(n => {
+                const isActive = n.id === activeNoteId;
+                const moodObj = MOODS.find(m => m.value === n.mood) || MOODS[1];
+                return `
+                    <button type="button" onclick="selectNote('${n.id}')"
+                        class="w-full text-left p-3 rounded-xl border transition-all ${isActive
+                            ? 'bg-indigo-50 dark:bg-indigo-900/30 border-indigo-200 dark:border-indigo-700/60 shadow-sm'
+                            : 'bg-white dark:bg-slate-800/60 border-transparent hover:bg-slate-50 dark:hover:bg-slate-800'}">
+                        <div class="flex items-center justify-between gap-2 mb-1">
+                            <span class="text-sm font-semibold truncate ${isActive ? 'text-indigo-900 dark:text-indigo-200' : 'text-slate-800 dark:text-slate-200'}">
+                                ${escapeHtml(n.person || 'Untitled 121')}
+                            </span>
+                            <span class="text-sm shrink-0">${moodObj.emoji}</span>
+                        </div>
+                        <div class="text-[11px] text-slate-400 dark:text-slate-500 mb-1">${escapeHtml(n.date || 'No date')}</div>
+                        <p class="text-xs text-slate-500 dark:text-slate-400 line-clamp-1">${escapeHtml(n.topics || n.wins || 'No notes yet...')}</p>
+                    </button>
+                `;
+            }).join('');
+        }
+
+        function showEmptyState() {
+            activeNoteId = null;
+            document.getElementById('emptyState')?.classList.remove('hidden');
+            document.getElementById('noteEditor')?.classList.add('hidden');
+            document.getElementById('editorHeaderActions')?.classList.add('hidden');
+        }
+
+        function populateHubPersonFilter() {
+            const select = document.getElementById('hubPersonFilter');
+            if (!select) return;
+            const current = select.value;
+            const people = [...new Set(notes.map(n => (n.person || '').trim()).filter(Boolean))].sort();
+            select.innerHTML = `<option value="">All team members</option>` +
+                people.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+            if (people.includes(current)) select.value = current;
+        }
+
+        function selectNote(id) {
+            const note = notes.find(n => n.id === id);
+            if (!note) {
+                showEmptyState();
+                return;
+            }
+            activeNoteId = id;
+            document.getElementById('emptyState')?.classList.add('hidden');
+            document.getElementById('noteEditor')?.classList.remove('hidden');
+            document.getElementById('editorHeaderActions')?.classList.remove('hidden');
+
+            const setVal = (elId, val) => {
+                const el = document.getElementById(elId);
+                if (el) el.value = val ?? '';
+            };
+
+            setVal('notePerson', note.person);
+            setVal('noteDate', note.date);
+            setVal('noteTopics', note.topics);
+            setVal('noteWins', note.wins);
+            setVal('noteNextDate', note.nextDate);
+
+            // Weekly stats
+            const stats = note.stats || {};
+            setVal('statInksPerHour', stats.inksPerHour ?? '');
+            setVal('statTrustpilotRequests', stats.trustpilotRequests ?? '');
+            setVal('statTrustpilotConversion', stats.trustpilotConversion ?? '');
+            setVal('statChi', stats.chi ?? '');
+            setVal('statComplaintsOpened', stats.complaintsOpened ?? '');
+            setVal('statComplaintsClosed', stats.complaintsClosed ?? '');
+
+            updateMoodUI(note.mood || 'good');
+            if (typeof updateWeekRangeBadge === 'function') updateWeekRangeBadge(note.date);
+            if (typeof updateNetComplaintsBadge === 'function') updateNetComplaintsBadge();
+            if (typeof renderGoals === 'function') renderGoals();
+            if (typeof renderActionItems === 'function') renderActionItems();
+            renderNotesList();
+        }
+
+        function initApp() {
+            // Load theme preference
+            const savedTheme = localStorage.getItem(THEME_KEY);
+            const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+            if (savedTheme === 'dark' || (!savedTheme && prefersDark)) {
+                document.documentElement.classList.add('dark');
+            } else {
+                document.documentElement.classList.remove('dark');
+            }
+
+            // Check if opened via a static private share link (#share=...)
+            if (window.location.hash && window.location.hash.startsWith('#share=')) {
+                const encoded = window.location.hash.slice('#share='.length);
+                const payload = decodeSharePayload(encoded);
+                if (payload && Array.isArray(payload.notes) && payload.notes.length > 0) {
+                    renderSharedView(payload);
+                    return;
+                }
+            }
+
+            // Load initial notes
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (raw !== null) {
+                    notes = JSON.parse(raw);
+                } else {
+                    notes = getSampleNotes();
+                    persistNotes(false);
+                }
+            } catch (e) {
+                console.error('Failed to load notes:', e);
+                notes = getSampleNotes();
+            }
+
+            buildMoodSelector();
+            populatePersonFilter();
+            renderNotesList();
+
+            if (notes.length > 0) {
+                selectNote(notes[0].id);
+            } else {
+                showEmptyState();
+            }
+        }
+
+        function applyCloudNotes(cloudNotes) {
+            notes = cloudNotes;
+            window.notes = notes;
+            populatePersonFilter();
+            populateHubPersonFilter();
+            renderNotesList();
+            if (currentView === 'hub') {
+                renderTeamHub();
+            } else if (activeNoteId && notes.some(n => n.id === activeNoteId)) {
+                // Keep active editor in sync without losing focus if typing
+                const activeEl = document.activeElement;
+                const isTyping = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA');
+                if (!isTyping) {
+                    selectNote(activeNoteId);
+                }
+            } else if (notes.length > 0) {
+                selectNote(notes[0].id);
+            }
+        }
+
+        function initLiveSharedView(shareId) {
+            document.getElementById('app').classList.add('hidden');
+            document.getElementById('sharedViewContainer').classList.remove('hidden');
+            document.getElementById('sharedViewTitle').textContent = 'Connecting to live 121 notes...';
+            document.getElementById('sharedViewContent').innerHTML = `<p class="text-sm text-slate-400 text-center py-12">Loading live snapshot...</p>`;
+            window.cloudSync.subscribeLiveShare(
+                shareId,
+                (data) => renderSharedView(data, true),
+                (errMsg) => {
+                    document.getElementById('sharedViewTitle').textContent = 'Link Unavailable';
+                    document.getElementById('sharedViewContent').innerHTML = `<p class="text-sm text-rose-500 text-center py-12">${escapeHtml(errMsg)}</p>`;
+                }
+            );
+        }
+
+        function initLiveHubView(hubId) {
+            document.getElementById('app').classList.add('hidden');
+            document.getElementById('sharedViewContainer').classList.remove('hidden');
+            document.getElementById('sharedViewTitle').textContent = 'Team Hub • Live';
+            document.getElementById('sharedViewContent').innerHTML = `<p class="text-sm text-slate-400 text-center py-12">Connecting to live Team Hub...</p>`;
+            window.cloudSync.subscribeLiveHub(
+                hubId,
+                (data) => renderLiveHubView(data),
+                (errMsg) => {
+                    document.getElementById('sharedViewTitle').textContent = 'Team Hub Unavailable';
+                    document.getElementById('sharedViewContent').innerHTML = `<p class="text-sm text-rose-500 text-center py-12">${escapeHtml(errMsg)}</p>`;
+                }
+            );
+        }
+
+        function renderLiveHubView(data) {
+            const container = document.getElementById('sharedViewContent');
+            if (!container) return;
+            const entries = Array.isArray(data.entries) ? data.entries : [];
+            const updatedStr = data.updatedAt ? new Date(data.updatedAt).toLocaleString() : 'Just now';
+            document.getElementById('sharedViewTitle').textContent = `Team Hub • Live Read-Only (${entries.length} ${entries.length === 1 ? 'Member' : 'Members'})`;
+
+            const avg = (key) => {
+                const vals = entries.map(e => parseFloat(e.stats?.[key])).filter(v => !isNaN(v));
+                return vals.length ? (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1) : '—';
+            };
+            const sum = (key) => {
+                const vals = entries.map(e => parseFloat(e.stats?.[key])).filter(v => !isNaN(v));
+                return vals.length ? vals.reduce((a, b) => a + b, 0) : 0;
+            };
+
+            const rows = entries.map(e => `
+                <tr class="border-t border-slate-100 dark:border-slate-800">
+                    <td class="py-3 px-4 font-semibold text-slate-800 dark:text-slate-100">${escapeHtml(e.person)}</td>
+                    <td class="py-3 px-4 text-slate-500 dark:text-slate-400 text-xs">${escapeHtml(e.date || '—')}</td>
+                    <td class="py-3 px-4 text-right font-medium text-indigo-600 dark:text-indigo-400">${e.stats?.inksPerHour ?? '—'}</td>
+                    <td class="py-3 px-4 text-right">${e.stats?.trustpilotRequests ?? '—'}</td>
+                    <td class="py-3 px-4 text-right">${e.stats?.trustpilotConversion ?? '—'}%</td>
+                    <td class="py-3 px-4 text-right font-medium text-emerald-600 dark:text-emerald-400">${e.stats?.chi ?? '—'}</td>
+                    <td class="py-3 px-4 text-right text-rose-500">${e.stats?.complaintsOpened ?? '—'}</td>
+                    <td class="py-3 px-4 text-right text-emerald-600 dark:text-emerald-400">${e.stats?.complaintsClosed ?? '—'}</td>
+                </tr>
+            `).join('');
+
+            container.innerHTML = `
+                <div class="space-y-6">
+                    <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2.5">
+                        <span class="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200">
+                            <span>🔒</span> View-Only Team Hub — private 121 notes are hidden and editing is locked.
+                        </span>
+                        <span>Last updated: ${escapeHtml(updatedStr)}</span>
+                    </div>
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                        <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                            <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Avg Inks / hr</div>
+                            <div class="text-2xl font-bold text-indigo-600 dark:text-indigo-400 mt-1">${avg('inksPerHour')}</div>
+                        </div>
+                        <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                            <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Avg CHI</div>
+                            <div class="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">${avg('chi')}</div>
+                        </div>
+                        <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                            <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Trustpilot Req</div>
+                            <div class="text-2xl font-bold text-slate-800 dark:text-slate-100 mt-1">${sum('trustpilotRequests')}</div>
+                        </div>
+                        <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                            <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Complaints (O/C)</div>
+                            <div class="text-2xl font-bold text-slate-800 dark:text-slate-100 mt-1">${sum('complaintsOpened')} / ${sum('complaintsClosed')}</div>
+                        </div>
+                    </div>
+                    <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-x-auto">
+                        <table class="w-full text-sm text-left">
+                            <thead class="bg-slate-50 dark:bg-slate-800/60 text-[11px] uppercase tracking-wider text-slate-500">
+                                <tr>
+                                    <th class="py-3 px-4">Team Member</th>
+                                    <th class="py-3 px-4">Week Of</th>
+                                    <th class="py-3 px-4 text-right">Inks/hr</th>
+                                    <th class="py-3 px-4 text-right">TP Req</th>
+                                    <th class="py-3 px-4 text-right">TP Conv</th>
+                                    <th class="py-3 px-4 text-right">CHI</th>
+                                    <th class="py-3 px-4 text-right">Opened</th>
+                                    <th class="py-3 px-4 text-right">Closed</th>
+                                </tr>
+                            </thead>
+                            <tbody>${rows || `<tr><td colspan="8" class="py-8 text-center text-slate-400">No team stats published yet.</td></tr>`}</tbody>
+                        </table>
+                    </div>
+                </div>
+            `;
+        }
+
+        function syncLiveTeamHub() {
+            if (!window.cloudSync || !window.cloudSync.isReady()) return;
+            const ownerId = window.cloudSync.getUserId();
+            const hubId = `${ownerId}-hub`;
+
+            // Latest 121 stats per team member (private discussion notes are excluded)
+            const latestByPerson = new Map();
+            notes.forEach(n => {
+                const name = (n.person || '').trim();
+                if (!name) return;
+                const key = name.toLowerCase();
+                const existing = latestByPerson.get(key);
+                if (!existing || (n.date || '').localeCompare(existing.date || '') > 0) {
+                    latestByPerson.set(key, {
+                        person: name,
+                        date: n.date || '',
+                        stats: n.stats || {}
+                    });
+                }
+            });
+
+            window.cloudSync.publishLiveHub(hubId, {
+                entries: Array.from(latestByPerson.values()).sort((a, b) => a.person.localeCompare(b.person))
+            });
+        }
+
+        function openShareHubModal() {
+            const baseUrl = window.location.href.split('#')[0];
+            const isCloud = window.cloudSync && window.cloudSync.isReady();
+            let shareUrl = '';
+
+            if (isCloud) {
+                const ownerId = window.cloudSync.getUserId();
+                const hubId = `${ownerId}-hub`;
+                syncLiveTeamHub();
+                shareUrl = `${baseUrl}#hub=${hubId}`;
+            } else {
+                const latestByPerson = new Map();
+                notes.forEach(n => {
+                    const name = (n.person || '').trim();
+                    if (!name) return;
+                    const key = name.toLowerCase();
+                    const existing = latestByPerson.get(key);
+                    if (!existing || (n.date || '').localeCompare(existing.date || '') > 0) {
+                        latestByPerson.set(key, { person: name, date: n.date || '', stats: n.stats || {} });
+                    }
+                });
+                const payload = { v: 2, type: 'hub', entries: Array.from(latestByPerson.values()).sort((a, b) => a.person.localeCompare(b.person)), updatedAt: Date.now() };
+                shareUrl = `${baseUrl}#share=${encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(payload)))))}`;
+            }
+
+            const existing = document.getElementById('shareHubModal');
+            if (existing) existing.remove();
+
+            const modal = document.createElement('div');
+            modal.id = 'shareHubModal';
+            modal.className = 'fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4';
+            modal.innerHTML = `
+                <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl max-w-lg w-full p-6 space-y-4">
+                    <div class="flex items-start justify-between gap-3">
+                        <div>
+                            <h3 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                                <span>🔒</span> Share Read-Only Team Hub
+                            </h3>
+                            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                                Viewers can only see the weekly KPI summary table — editing is locked and all private 121 notes are hidden.
+                            </p>
+                        </div>
+                        <button onclick="document.getElementById('shareHubModal').remove()" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-lg leading-none">&times;</button>
+                    </div>
+
+                    <div class="space-y-2">
+                        <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">Read-Only Team Hub Link</label>
+                        <div class="flex gap-2">
+                            <input id="shareHubLinkInput" type="text" readonly value="${escapeHtml(shareUrl)}" class="flex-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 outline-none select-all">
+                            <button onclick="copyHubShareLink()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0 transition-colors">Copy</button>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                        <button onclick="previewReadOnlyHub()" class="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors">
+                            Preview Locked View
+                        </button>
+                        <button onclick="downloadReadOnlyHubHtml()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors">
+                            Download for Google Sites (.html)
+                        </button>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(modal);
+        }
+
+        function copyHubShareLink() {
+            const input = document.getElementById('shareHubLinkInput');
+            if (!input) return;
+            input.select();
+            try {
+                document.execCommand('copy');
+                if (typeof showToast === 'function') showToast('Read-only Team Hub link copied', '🔒');
+            } catch (e) {
+                console.error('Copy failed:', e);
+            }
+        }
+
+        function previewReadOnlyHub() {
+            document.getElementById('shareHubModal')?.remove();
+            const latestByPerson = new Map();
+            notes.forEach(n => {
+                const name = (n.person || '').trim();
+                if (!name) return;
+                const key = name.toLowerCase();
+                const existing = latestByPerson.get(key);
+                if (!existing || (n.date || '').localeCompare(existing.date || '') > 0) {
+                    latestByPerson.set(key, { person: name, date: n.date || '', stats: n.stats || {} });
+                }
+            });
+            document.getElementById('app').classList.add('hidden');
+            document.getElementById('sharedViewContainer').classList.remove('hidden');
+            renderLiveHubView({
+                entries: Array.from(latestByPerson.values()).sort((a, b) => a.person.localeCompare(b.person)),
+                updatedAt: Date.now()
+            });
+        }
+
+        function downloadReadOnlyHubHtml() {
+            const latestByPerson = new Map();
+            notes.forEach(n => {
+                const name = (n.person || '').trim();
+                if (!name) return;
+                const key = name.toLowerCase();
+                const existing = latestByPerson.get(key);
+                if (!existing || (n.date || '').localeCompare(existing.date || '') > 0) {
+                    latestByPerson.set(key, { person: name, date: n.date || '', stats: n.stats || {} });
+                }
+            });
+            const entries = Array.from(latestByPerson.values()).sort((a, b) => a.person.localeCompare(b.person));
+            const avg = (key) => {
+                const vals = entries.map(e => parseFloat(e.stats?.[key])).filter(v => !isNaN(v));
+                return vals.length ? (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1) : '—';
+            };
+            const sum = (key) => {
+                const vals = entries.map(e => parseFloat(e.stats?.[key])).filter(v => !isNaN(v));
+                return vals.length ? vals.reduce((a, b) => a + b, 0) : 0;
+            };
+            const rows = entries.map(e => `
+                <tr class="border-t border-slate-200">
+                    <td class="py-3 px-4 font-semibold text-slate-800">${escapeHtml(e.person)}</td>
+                    <td class="py-3 px-4 text-slate-500 text-xs">${escapeHtml(e.date || '—')}</td>
+                    <td class="py-3 px-4 text-right font-medium text-indigo-600">${e.stats?.inksPerHour ?? '—'}</td>
+                    <td class="py-3 px-4 text-right">${e.stats?.trustpilotRequests ?? '—'}</td>
+                    <td class="py-3 px-4 text-right">${e.stats?.trustpilotConversion ?? '—'}%</td>
+                    <td class="py-3 px-4 text-right font-medium text-emerald-600">${e.stats?.chi ?? '—'}</td>
+                    <td class="py-3 px-4 text-right text-rose-500">${e.stats?.complaintsOpened ?? '—'}</td>
+                    <td class="py-3 px-4 text-right text-emerald-600">${e.stats?.complaintsClosed ?? '—'}</td>
+                </tr>`).join('');
+
+            const html = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Team Hub (View-Only)</title><script src="https://cdn.tailwindcss.com"><\/script></head><body class="bg-slate-50 text-slate-800 p-6 font-sans"><div class="max-w-5xl mx-auto space-y-6"><div class="flex flex-wrap items-center justify-between gap-2"><h1 class="text-xl font-bold">Team Hub • View-Only</h1><span class="text-xs px-3 py-1 rounded-full bg-slate-200 text-slate-700 font-medium">🔒 Locked Read-Only • Updated ${new Date().toLocaleDateString()}</span></div><div class="grid grid-cols-2 sm:grid-cols-4 gap-4"><div class="p-4 rounded-2xl bg-white border border-slate-200"><div class="text-[11px] font-semibold uppercase text-slate-400">Avg Inks / hr</div><div class="text-2xl font-bold text-indigo-600 mt-1">${avg('inksPerHour')}</div></div><div class="p-4 rounded-2xl bg-white border border-slate-200"><div class="text-[11px] font-semibold uppercase text-slate-400">Avg CHI</div><div class="text-2xl font-bold text-emerald-600 mt-1">${avg('chi')}</div></div><div class="p-4 rounded-2xl bg-white border border-slate-200"><div class="text-[11px] font-semibold uppercase text-slate-400">Trustpilot Req</div><div class="text-2xl font-bold mt-1">${sum('trustpilotRequests')}</div></div><div class="p-4 rounded-2xl bg-white border border-slate-200"><div class="text-[11px] font-semibold uppercase text-slate-400">Complaints (O/C)</div><div class="text-2xl font-bold mt-1">${sum('complaintsOpened')} / ${sum('complaintsClosed')}</div></div></div><div class="rounded-2xl bg-white border border-slate-200 overflow-x-auto"><table class="w-full text-sm text-left"><thead class="bg-slate-50 text-[11px] uppercase text-slate-500"><tr><th class="py-3 px-4">Team Member</th><th class="py-3 px-4">Week Of</th><th class="py-3 px-4 text-right">Inks/hr</th><th class="py-3 px-4 text-right">TP Req</th><th class="py-3 px-4 text-right">TP Conv</th><th class="py-3 px-4 text-right">CHI</th><th class="py-3 px-4 text-right">Opened</th><th class="py-3 px-4 text-right">Closed</th></tr></thead><tbody>${rows}</tbody></table></div></div></body></html>`;
+
+            const blob = new Blob([html], { type: 'text/html' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = 'team-hub-readonly.html';
+            a.click();
+            URL.revokeObjectURL(a.href);
+            if (typeof showToast === 'function') showToast('Downloaded read-only Team Hub', '📥');
+        }
+                    // Keep the live Team Hub synced automatically
+                    syncLiveTeamHub();
+                }
+                if (showStatus) {
+                    const el = document.getElementById('saveStatus');
+                    const label = el.querySelector('span:last-child');
+                    if (label) label.textContent = (window.cloudSync && window.cloudSync.isReady()) ? 'Saved to cloud' : 'Saved locally';
+                    el.classList.remove('opacity-0');
+                    clearTimeout(saveIndicatorTimeout);
+                    saveIndicatorTimeout = setTimeout(() => {
+                        el.classList.add('opacity-0');
+                    }, 1800);
+                }
+            } catch (e) {
+                console.error('Failed to save:', e);
+                showToast('Could not save changes', '⚠️');
+            }
+        }
+<!-- ... existing code ... -->
+        function promptDeleteCurrentNote() {
+            const note = getActiveNote();
+            if (!note) return;
+            const name = note.person.trim() || 'Untitled 121';
+            openModal(
+                'Delete 121 Note',
+                `Are you sure you want to permanently delete the note for "${name}"?`,
+                () => {
+                    const deletedId = note.id;
+                    notes = notes.filter(n => n.id !== deletedId);
+                    if (window.cloudSync && window.cloudSync.isReady()) {
+                        window.cloudSync.deleteNote(deletedId);
+                    }
+                    persistNotes(false);
+                    populatePersonFilter();
+                    renderNotesList();
+                    if (notes.length > 0) {
+                        selectNote(notes[0].id);
+                    } else {
+                        showEmptyState();
+                    }
+                    showToast('Note deleted', '🗑️');
+                }
+            );
+        }
+<!-- ... existing code ... -->
+        async function updateShareLinkPreview() {
+            const { person, notesToShare } = getNotesForShareScope();
+            const scope = document.querySelector('input[name="shareScope"]:checked')?.value || 'single';
+            const payload = { v: 2, scope, person, sharedAt: new Date().toISOString().split('T')[0], notes: notesToShare };
+            const baseUrl = window.location.href.split('#')[0];
+            const linkInput = document.getElementById('shareLinkInput');
+            const hint = document.getElementById('shareLinkHint');
+
+            if (window.cloudSync && window.cloudSync.isReady()) {
+                const ownerId = window.cloudSync.getUserId();
+                const safePerson = (person || 'note').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+                const shareId = scope === 'person'
+                    ? `${ownerId}-person-${safePerson}`
+                    : `${ownerId}-note-${notesToShare[0]?.id || 'single'}`;
+
+                linkInput.value = `${baseUrl}#live=${shareId}`;
+                if (hint) hint.textContent = 'Live link active — any edits you make to this note(s) will update in real time for the recipient.';
+                await window.cloudSync.publishLiveShare(shareId, payload);
+            } else {
+                const encoded = encodeSharePayload(payload);
+                linkInput.value = `${baseUrl}#share=${encoded}`;
+                if (hint) hint.textContent = 'Static snapshot link (cloud storage unavailable in this preview).';
+            }
+        }
+
+        function copyShareLink() {
+            const input = document.getElementById('shareLinkInput');
+            if (!input) return;
+            input.select();
+            try {
+                document.execCommand('copy');
+                if (typeof showToast === 'function') {
+                    showToast('Share link copied to clipboard', '🔗');
+                }
+            } catch (e) {
+                console.error('Copy failed:', e);
+            }
+        }
+
+        function syncLiveShareIfPublished(note) {
+            if (!window.cloudSync || !window.cloudSync.isReady() || !note) return;
+            const ownerId = window.cloudSync.getUserId();
+            const personName = (note.person || 'Untitled').trim();
+            const safePerson = personName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+            // Update single-note live share doc
+            const singleShareId = `${ownerId}-note-${note.id}`;
+            window.cloudSync.publishLiveShare(singleShareId, {
+                v: 2, scope: 'single', person: personName,
+                sharedAt: new Date().toISOString().split('T')[0],
+                notes: [note]
+            });
+
+            // Update person-level live share doc
+            if (note.person && note.person.trim()) {
+                const personShareId = `${ownerId}-person-${safePerson}`;
+                const personNotes = notes
+                    .filter(n => (n.person || '').trim().toLowerCase() === personName.toLowerCase())
+                    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+                window.cloudSync.publishLiveShare(personShareId, {
+                    v: 2, scope: 'person', person: personName,
+                    sharedAt: new Date().toISOString().split('T')[0],
+                    notes: personNotes
+                });
+            }
+        }
+<!-- ... existing code ... -->
+        function renderSharedView(payload, isLive = false) {
+            document.getElementById('app').classList.add('hidden');
+            document.getElementById('sharedViewContainer').classList.remove('hidden');
+            const liveBadge = isLive ? ' • Live' : '';
+            document.getElementById('sharedViewTitle').textContent = `${payload.person || 'Private'} — ${payload.notes.length} ${payload.notes.length === 1 ? '121 Note' : '121 Notes'}${liveBadge}`;
+        }
+
+        function escapeHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        // Expose functions for module script
+        window.initApp = initApp;
+        window.applyCloudNotes = applyCloudNotes;
+        window.initLiveSharedView = initLiveSharedView;
+        window.initLiveHubView = initLiveHubView;
+        window.openShareHubModal = openShareHubModal;
+        window.notes = notes;
+
+        // Start app / cloud sync once both scripts are ready
+        if (window.cloudSync && typeof window.cloudSync.init === 'function') {
+            window.cloudSync.init();
+        } else {
+            window.addEventListener('load', () => {
+                if (window.cloudSync && typeof window.cloudSync.init === 'function') {
+                    window.cloudSync.init();
+                } else {
+                    initApp();
+                }
+            });
+        }
+    </script>
+</body>
+</html>
