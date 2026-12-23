@@ -1289,31 +1289,31 @@
             const quarterlyHubHtml = allNotes.length ? `
                 <section class="bg-white dark:bg-slate-900 border border-indigo-200/70 dark:border-indigo-900/60 rounded-2xl p-5 shadow-sm space-y-3">
                     <div class="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                            <h2 class="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Quarterly Stats Hub • ${escapeHtml(refQuarter)}</h2>
-                            <p class="text-[11px] text-slate-400 mt-0.5">Totals & averages across ${qs.weeksCount} ${qs.weeksCount === 1 ? 'week' : 'weeks'}</p>
-                        </div>
-                        <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300">${escapeHtml(refQuarter)}</span>
+            // Previous Weeks selector bar (always visible so viewers can see/pick dates)
+            const uniqueDates = [...new Set(allNotes.map(n => n.date || 'No date'))];
+            const weekButtonsHtml = allNotes.length > 0 ? `
+                <div class="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-4 py-3 shadow-sm">
+                    <div class="flex items-center gap-2">
+                        <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">📅 View Date / Previous Weeks:</span>
+                        <select onchange="renderSharedNotesFiltered(this.value)"
+                            class="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none">
+                            <option value="all" ${selectedDate === 'all' ? 'selected' : ''}>All weeks (${allNotes.length})</option>
+                            ${uniqueDates.map(d => `<option value="${escapeHtml(d)}" ${selectedDate === d ? 'selected' : ''}>${escapeHtml(d)}</option>`).join('')}
+                        </select>
                     </div>
-                    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">${buildQuarterlyCardsHtml(qs)}</div>
-                </section>` : '';
-
-            // Previous Weeks selector bar (when multiple weeks are shared)
-            const weekButtonsHtml = allNotes.length > 1 ? `
-                <div class="flex flex-wrap items-center gap-2">
-                    <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mr-1">Previous Weeks:</span>
-                    <button type="button" onclick="renderSharedNotesFiltered('all')"
-                        class="px-3 py-1 rounded-full text-xs font-semibold border transition-colors ${selectedDate === 'all' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50'}">
-                        All (${allNotes.length})
-                    </button>
-                    ${allNotes.map(n => {
-                        const d = n.date || 'No date';
-                        const active = selectedDate === d;
-                        return `<button type="button" onclick="renderSharedNotesFiltered('${escapeHtml(d)}')"
-                            class="px-3 py-1 rounded-full text-xs font-medium border transition-colors ${active ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50'}">
-                            ${escapeHtml(d)}
-                        </button>`;
-                    }).join('')}
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <button type="button" onclick="renderSharedNotesFiltered('all')"
+                            class="px-3 py-1 rounded-full text-xs font-semibold border transition-colors ${selectedDate === 'all' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100'}">
+                            All (${allNotes.length})
+                        </button>
+                        ${uniqueDates.map(d => {
+                            const active = selectedDate === d;
+                            return `<button type="button" onclick="renderSharedNotesFiltered('${escapeHtml(d)}')"
+                                class="px-3 py-1 rounded-full text-xs font-medium border transition-colors ${active ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100'}">
+                                ${escapeHtml(d)}
+                            </button>`;
+                        }).join('')}
+                    </div>
                 </div>` : '';
 
             const cardsHtml = visibleNotes.map(n => {
