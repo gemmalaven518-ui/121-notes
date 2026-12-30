@@ -1044,6 +1044,7 @@
             note.trustpilotReviews.push({
                 id: 'tp-' + Date.now(),
                 dateReceived: new Date().toISOString().split('T')[0],
+                accountNumber: '',
                 stars: '1',
                 review: '',
                 feedback: ''
@@ -1064,11 +1065,17 @@
             list.innerHTML = reviews.map((r, i) => `
                 <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
                     <div class="flex flex-wrap items-center justify-between gap-2">
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 flex-1 max-w-md">
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 flex-1">
                             <div>
                                 <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">Date Received</label>
                                 <input type="date" value="${escapeHtml(r.dateReceived || '')}"
                                     onchange="notes.find(n=>n.id===activeNoteId).trustpilotReviews[${i}].dateReceived=this.value; persistNotes(true, getActiveNote());"
+                                    class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs outline-none">
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">Account Number</label>
+                                <input type="text" value="${escapeHtml(r.accountNumber || '')}" placeholder="e.g. ACC-12345"
+                                    oninput="notes.find(n=>n.id===activeNoteId).trustpilotReviews[${i}].accountNumber=this.value; persistNotes(true, getActiveNote());"
                                     class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs outline-none">
                             </div>
                             <div>
@@ -1592,6 +1599,7 @@
                                     <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs space-y-1.5">
                                         <div class="flex flex-wrap items-center gap-2">
                                             <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold ${badgeClass}">${starCount} Star${starCount === 1 ? '' : 's'} ${starsText}</span>
+                                            ${r.accountNumber ? `<span class="font-semibold text-slate-800 dark:text-slate-100">• ${escapeHtml(r.accountNumber)}</span>` : ''}
                                             ${r.dateReceived ? `<span class="text-slate-400">• Received: ${escapeHtml(r.dateReceived)}</span>` : ''}
                                         </div>
                                         ${r.review ? `<p class="text-slate-700 dark:text-slate-300"><span class="font-semibold">Review:</span> ${escapeHtml(r.review)}</p>` : ''}
