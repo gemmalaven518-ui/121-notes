@@ -179,7 +179,17 @@
                             <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Weekly KPI Stats</h3>
                             <span id="netComplaintsBadge" class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">Net: 0</span>
                         </div>
-                        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+                            <div>
+                                <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">Total Inks</label>
+                                <input id="statTotalInks" type="number" step="1" oninput="updateInksAndHours('totalInks', this.value)"
+                                    class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold outline-none">
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">Total Hours</label>
+                                <input id="statTotalHours" type="number" step="0.1" oninput="updateInksAndHours('totalHours', this.value)"
+                                    class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold outline-none">
+                            </div>
                             <div>
                                 <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">Inks / hr</label>
                                 <input id="statInksPerHour" type="number" step="0.1" oninput="updateActiveStat('inksPerHour', this.value)"
@@ -265,6 +275,18 @@
                         </div>
                         <div id="chiResponsesList" class="space-y-3"></div>
                     </section>
+
+                    <!-- 1-3* TRUSTPILOT REVIEWS -->
+                    <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-3">
+                        <div class="flex items-center justify-between">
+                            <div>
+                                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">1–3★ Trustpilot Reviews</h3>
+                                <p class="text-[11px] text-slate-400 mt-0.5">Log low-rated Trustpilot reviews along with coaching feedback and notes.</p>
+                            </div>
+                            <button type="button" onclick="addTrustpilotReview()" class="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">+ Add Review</button>
+                        </div>
+                        <div id="trustpilotReviewsList" class="space-y-3"></div>
+                    </section>
                 </div>
             </div>
 
@@ -309,6 +331,8 @@
                                 <tr>
                                     <th class="py-3 px-4">Team Member</th>
                                     <th class="py-3 px-4">Week Of</th>
+                                    <th class="py-3 px-4 text-right">Inks</th>
+                                    <th class="py-3 px-4 text-right">Hours</th>
                                     <th class="py-3 px-4 text-right">Inks/hr</th>
                                     <th class="py-3 px-4 text-right">TP Req</th>
                                     <th class="py-3 px-4 text-right">TP Conv</th>
@@ -710,6 +734,42 @@
             renderQuarterlyStatsHub(note);
         }
 
+        function updateInksAndHours(statKey, value) {
+            const note = getActiveNote();
+            if (!note) return;
+            if (!note.stats) note.stats = {};
+            note.stats[statKey] = value === '' ? '' : parseFloat(value);
+            const totalInks = parseFloat(note.stats.totalInks);
+            const totalHours = parseFloat(note.stats.totalHours);
+            if (!isNaN(totalInks) && !isNaN(totalHours) && totalHours > 0) {
+                const rate = Number((totalInks / totalHours).toFixed(1));
+                note.stats.inksPerHour = rate;
+                const el = document.getElementById('statInksPerHour');
+                if (el) el.value = rate;
+            }
+            note.updatedAt = Date.now();
+            persistNotes(true, note);
+            renderQuarterlyStatsHub(note);
+        }
+
+        function calcTeamInksPerHour(items) {
+            let sumInks = 0;
+            let sumHours = 0;
+            items.forEach(item => {
+                const s = item.stats || {};
+                const inks = parseFloat(s.totalInks);
+                const hours = parseFloat(s.totalHours);
+                if (!isNaN(inks) && !isNaN(hours) && hours > 0) {
+                    sumInks += inks;
+                    sumHours += hours;
+                }
+            });
+            if (sumHours > 0) return (sumInks / sumHours).toFixed(1);
+            // Fallback to average of individual inks/hr if no totalHours entered yet
+            const vals = items.map(item => parseFloat(item.stats?.inksPerHour)).filter(v => !isNaN(v));
+            return vals.length ? (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1) : '—';
+        }
+
         function getQuarterKey(dateStr) {
             const d = dateStr ? new Date(dateStr + 'T12:00:00') : new Date();
             if (isNaN(d)) return 'Unknown';
@@ -729,7 +789,7 @@
             return {
                 quarter: targetQuarter,
                 weeksCount: qNotes.length,
-                avgInksPerHour: avg('inksPerHour'),
+                avgInksPerHour: calcTeamInksPerHour(qNotes),
                 avgChi: avg('chi'),
                 totalTpReq: sum('trustpilotRequests'),
                 avgTpConv: avg('trustpilotConversion'),
@@ -972,6 +1032,61 @@
                 </div>`).join('');
         }
 
+        function addTrustpilotReview() {
+            const note = getActiveNote();
+            if (!note) return;
+            if (!note.trustpilotReviews) note.trustpilotReviews = [];
+            note.trustpilotReviews.push({
+                id: 'tp-' + Date.now(),
+                stars: '1',
+                review: '',
+                feedback: ''
+            });
+            persistNotes(true, note);
+            renderTrustpilotReviews();
+        }
+
+        function renderTrustpilotReviews() {
+            const note = getActiveNote();
+            const list = document.getElementById('trustpilotReviewsList');
+            if (!note || !list) return;
+            const reviews = note.trustpilotReviews || [];
+            if (!reviews.length) {
+                list.innerHTML = `<p class="text-xs text-slate-400">No 1–3★ Trustpilot reviews logged yet.</p>`;
+                return;
+            }
+            list.innerHTML = reviews.map((r, i) => `
+                <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="w-40">
+                            <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">Number of Stars</label>
+                            <select onchange="notes.find(n=>n.id===activeNoteId).trustpilotReviews[${i}].stars=this.value; persistNotes(true, getActiveNote());"
+                                class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none">
+                                <option value="1" ${String(r.stars) === '1' ? 'selected' : ''}>1 Star ★</option>
+                                <option value="2" ${String(r.stars) === '2' ? 'selected' : ''}>2 Stars ★★</option>
+                                <option value="3" ${String(r.stars) === '3' ? 'selected' : ''}>3 Stars ★★★</option>
+                            </select>
+                        </div>
+                        <button type="button" onclick="notes.find(n=>n.id===activeNoteId).trustpilotReviews.splice(${i},1); persistNotes(true, getActiveNote()); renderTrustpilotReviews();"
+                            class="text-slate-400 hover:text-rose-500 text-lg leading-none px-1 self-start" title="Remove review">&times;</button>
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">Review</label>
+                            <textarea rows="2" placeholder="Paste or summarise the customer's review..."
+                                oninput="notes.find(n=>n.id===activeNoteId).trustpilotReviews[${i}].review=this.value; persistNotes(true, getActiveNote());"
+                                class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs outline-none resize-y">${escapeHtml(r.review)}</textarea>
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">Feedback / Notes</label>
+                            <textarea rows="2" placeholder="Coaching feedback, root cause, or next steps..."
+                                oninput="notes.find(n=>n.id===activeNoteId).trustpilotReviews[${i}].feedback=this.value; persistNotes(true, getActiveNote());"
+                                class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs outline-none resize-y">${escapeHtml(r.feedback)}</textarea>
+                        </div>
+                    </div>
+                </div>`).join('');
+        }
+
         function populatePersonFilter() {
             const select = document.getElementById('personFilter');
             if (!select) return;
@@ -1067,6 +1182,8 @@
             setVal('noteWins', note.wins);
             setVal('noteNextDate', note.nextDate);
             const s = note.stats || {};
+            setVal('statTotalInks', s.totalInks ?? '');
+            setVal('statTotalHours', s.totalHours ?? '');
             setVal('statInksPerHour', s.inksPerHour ?? '');
             setVal('statTrustpilotRequests', s.trustpilotRequests ?? '');
             setVal('statTrustpilotConversion', s.trustpilotConversion ?? '');
@@ -1081,6 +1198,7 @@
             renderGoals();
             renderActionItems();
             renderChiResponses();
+            renderTrustpilotReviews();
             renderNotesList();
         }
 
@@ -1108,7 +1226,7 @@
             const sum = (k) => entries.reduce((a, e) => a + (parseFloat(e.stats?.[k]) || 0), 0);
 
             document.getElementById('teamHubStats').innerHTML = `
-                <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"><div class="text-[11px] font-semibold uppercase text-slate-400">Avg Inks / hr</div><div class="text-2xl font-bold text-indigo-600 dark:text-indigo-400 mt-1">${avg('inksPerHour')}</div></div>
+                <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"><div class="text-[11px] font-semibold uppercase text-slate-400">Team Inks / hr</div><div class="text-2xl font-bold text-indigo-600 dark:text-indigo-400 mt-1">${calcTeamInksPerHour(entries)}</div></div>
                 <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"><div class="text-[11px] font-semibold uppercase text-slate-400">Avg CHI</div><div class="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">${avg('chi')}</div></div>
                 <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"><div class="text-[11px] font-semibold uppercase text-slate-400">Trustpilot Req</div><div class="text-2xl font-bold mt-1">${sum('trustpilotRequests')}</div></div>
                 <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"><div class="text-[11px] font-semibold uppercase text-slate-400">Complaints (O/C)</div><div class="text-2xl font-bold mt-1">${sum('complaintsOpened')} / ${sum('complaintsClosed')}</div></div>`;
@@ -1128,13 +1246,15 @@
                 <tr class="border-t border-slate-100 dark:border-slate-800">
                     <td class="py-3 px-4 font-semibold">${escapeHtml(e.person)}</td>
                     <td class="py-3 px-4 text-xs text-slate-500">${escapeHtml(e.date || '—')}</td>
+                    <td class="py-3 px-4 text-right">${e.stats?.totalInks ?? '—'}</td>
+                    <td class="py-3 px-4 text-right">${e.stats?.totalHours ?? '—'}</td>
                     <td class="py-3 px-4 text-right font-medium text-indigo-600 dark:text-indigo-400">${e.stats?.inksPerHour ?? '—'}</td>
                     <td class="py-3 px-4 text-right">${e.stats?.trustpilotRequests ?? '—'}</td>
                     <td class="py-3 px-4 text-right">${e.stats?.trustpilotConversion ?? '—'}%</td>
                     <td class="py-3 px-4 text-right font-medium text-emerald-600 dark:text-emerald-400">${e.stats?.chi ?? '—'}</td>
                     <td class="py-3 px-4 text-right text-rose-500">${e.stats?.complaintsOpened ?? '—'}</td>
                     <td class="py-3 px-4 text-right text-emerald-600 dark:text-emerald-400">${e.stats?.complaintsClosed ?? '—'}</td>
-                </tr>`).join('') || `<tr><td colspan="8" class="py-8 text-center text-slate-400">No team stats yet.</td></tr>`;
+                </tr>`).join('') || `<tr><td colspan="10" class="py-8 text-center text-slate-400">No team stats yet.</td></tr>`;
         }
 
         function openModal(title, message, onOk) {
@@ -1316,6 +1436,8 @@
                 <tr class="border-t border-slate-100 dark:border-slate-800">
                     <td class="py-3 px-4 font-semibold">${escapeHtml(e.person)}</td>
                     <td class="py-3 px-4 text-xs text-slate-500">${escapeHtml(e.date || '—')}</td>
+                    <td class="py-3 px-4 text-right">${e.stats?.totalInks ?? '—'}</td>
+                    <td class="py-3 px-4 text-right">${e.stats?.totalHours ?? '—'}</td>
                     <td class="py-3 px-4 text-right font-medium text-indigo-600 dark:text-indigo-400">${e.stats?.inksPerHour ?? '—'}</td>
                     <td class="py-3 px-4 text-right">${e.stats?.trustpilotRequests ?? '—'}</td>
                     <td class="py-3 px-4 text-right">${e.stats?.trustpilotConversion ?? '—'}%</td>
@@ -1326,7 +1448,7 @@
             container.innerHTML = `
                 <div class="text-xs text-slate-500 mb-3">Last updated: ${escapeHtml(updatedStr)}</div>
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-5">
-                    <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"><div class="text-[11px] uppercase text-slate-400">Avg Inks/hr</div><div class="text-2xl font-bold text-indigo-600 mt-1">${avg('inksPerHour')}</div></div>
+                    <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"><div class="text-[11px] uppercase text-slate-400">Team Inks/hr</div><div class="text-2xl font-bold text-indigo-600 mt-1">${calcTeamInksPerHour(entries)}</div></div>
                     <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"><div class="text-[11px] uppercase text-slate-400">Avg CHI</div><div class="text-2xl font-bold text-emerald-600 mt-1">${avg('chi')}</div></div>
                     <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"><div class="text-[11px] uppercase text-slate-400">TP Req</div><div class="text-2xl font-bold mt-1">${sum('trustpilotRequests')}</div></div>
                     <div class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"><div class="text-[11px] uppercase text-slate-400">Complaints O/C</div><div class="text-2xl font-bold mt-1">${sum('complaintsOpened')} / ${sum('complaintsClosed')}</div></div>
@@ -1342,7 +1464,7 @@
                     <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">${buildQuarterlyCardsHtml(data.quarterlyStats)}</div>
                 </section>` : ''}
                 <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-x-auto">
-                    <table class="w-full text-sm text-left"><thead class="bg-slate-50 dark:bg-slate-800/60 text-[11px] uppercase text-slate-500"><tr><th class="py-3 px-4">Team Member</th><th class="py-3 px-4">Week Of</th><th class="py-3 px-4 text-right">Inks/hr</th><th class="py-3 px-4 text-right">TP Req</th><th class="py-3 px-4 text-right">TP Conv</th><th class="py-3 px-4 text-right">CHI</th><th class="py-3 px-4 text-right">Opened</th><th class="py-3 px-4 text-right">Closed</th></tr></thead><tbody>${rows}</tbody></table>
+                    <table class="w-full text-sm text-left"><thead class="bg-slate-50 dark:bg-slate-800/60 text-[11px] uppercase text-slate-500"><tr><th class="py-3 px-4">Team Member</th><th class="py-3 px-4">Week Of</th><th class="py-3 px-4 text-right">Inks</th><th class="py-3 px-4 text-right">Hours</th><th class="py-3 px-4 text-right">Inks/hr</th><th class="py-3 px-4 text-right">TP Req</th><th class="py-3 px-4 text-right">TP Conv</th><th class="py-3 px-4 text-right">CHI</th><th class="py-3 px-4 text-right">Opened</th><th class="py-3 px-4 text-right">Closed</th></tr></thead><tbody>${rows}</tbody></table>
                 </div>`;
         }
 
@@ -1439,6 +1561,30 @@
                                 }).join('')}
                             </div>
                         </div>` : '';
+                const tpReviewsList = Array.isArray(n.trustpilotReviews) ? n.trustpilotReviews : [];
+                const tpReviewsHtml = tpReviewsList.length ? `
+                        <div class="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                            <h4 class="text-[11px] font-bold uppercase text-slate-400">1–3★ Trustpilot Reviews (${tpReviewsList.length})</h4>
+                            <div class="space-y-2">
+                                ${tpReviewsList.map(r => {
+                                    const starCount = parseInt(r.stars, 10) || 1;
+                                    const starsText = '★'.repeat(Math.min(Math.max(starCount, 1), 3));
+                                    const badgeClass = starCount === 1
+                                        ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                                        : (starCount === 2
+                                            ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                                            : 'bg-yellow-50 text-yellow-700 dark:bg-yellow-950/60 dark:text-yellow-300');
+                                    return `
+                                    <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs space-y-1.5">
+                                        <div class="flex items-center gap-2">
+                                            <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold ${badgeClass}">${starCount} Star${starCount === 1 ? '' : 's'} ${starsText}</span>
+                                        </div>
+                                        ${r.review ? `<p class="text-slate-700 dark:text-slate-300"><span class="font-semibold">Review:</span> ${escapeHtml(r.review)}</p>` : ''}
+                                        ${r.feedback ? `<p class="text-slate-500 dark:text-slate-400"><span class="font-semibold">Feedback / Notes:</span> ${escapeHtml(r.feedback)}</p>` : ''}
+                                    </div>`;
+                                }).join('')}
+                            </div>
+                        </div>` : '';
                 return `
                     <article class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 shadow-sm">
                         <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
@@ -1465,6 +1611,7 @@
                             <div><h4 class="text-[11px] font-bold uppercase text-slate-400 mb-1">Action Items</h4><ul class="space-y-1">${actionsHtml}</ul></div>
                         </div>
                         ${chiHtml}
+                        ${tpReviewsHtml}
                     </article>`;
             }).join('');
 
