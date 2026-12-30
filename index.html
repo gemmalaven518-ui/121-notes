@@ -1038,6 +1038,7 @@
             if (!note.trustpilotReviews) note.trustpilotReviews = [];
             note.trustpilotReviews.push({
                 id: 'tp-' + Date.now(),
+                dateReceived: new Date().toISOString().split('T')[0],
                 stars: '1',
                 review: '',
                 feedback: ''
@@ -1057,15 +1058,23 @@
             }
             list.innerHTML = reviews.map((r, i) => `
                 <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
-                    <div class="flex items-center justify-between gap-2">
-                        <div class="w-40">
-                            <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">Number of Stars</label>
-                            <select onchange="notes.find(n=>n.id===activeNoteId).trustpilotReviews[${i}].stars=this.value; persistNotes(true, getActiveNote());"
-                                class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none">
-                                <option value="1" ${String(r.stars) === '1' ? 'selected' : ''}>1 Star ★</option>
-                                <option value="2" ${String(r.stars) === '2' ? 'selected' : ''}>2 Stars ★★</option>
-                                <option value="3" ${String(r.stars) === '3' ? 'selected' : ''}>3 Stars ★★★</option>
-                            </select>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 flex-1 max-w-md">
+                            <div>
+                                <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">Date Received</label>
+                                <input type="date" value="${escapeHtml(r.dateReceived || '')}"
+                                    onchange="notes.find(n=>n.id===activeNoteId).trustpilotReviews[${i}].dateReceived=this.value; persistNotes(true, getActiveNote());"
+                                    class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs outline-none">
+                            </div>
+                            <div>
+                                <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">Number of Stars</label>
+                                <select onchange="notes.find(n=>n.id===activeNoteId).trustpilotReviews[${i}].stars=this.value; persistNotes(true, getActiveNote());"
+                                    class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none">
+                                    <option value="1" ${String(r.stars) === '1' ? 'selected' : ''}>1 Star ★</option>
+                                    <option value="2" ${String(r.stars) === '2' ? 'selected' : ''}>2 Stars ★★</option>
+                                    <option value="3" ${String(r.stars) === '3' ? 'selected' : ''}>3 Stars ★★★</option>
+                                </select>
+                            </div>
                         </div>
                         <button type="button" onclick="notes.find(n=>n.id===activeNoteId).trustpilotReviews.splice(${i},1); persistNotes(true, getActiveNote()); renderTrustpilotReviews();"
                             class="text-slate-400 hover:text-rose-500 text-lg leading-none px-1 self-start" title="Remove review">&times;</button>
@@ -1576,8 +1585,9 @@
                                             : 'bg-yellow-50 text-yellow-700 dark:bg-yellow-950/60 dark:text-yellow-300');
                                     return `
                                     <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs space-y-1.5">
-                                        <div class="flex items-center gap-2">
+                                        <div class="flex flex-wrap items-center gap-2">
                                             <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold ${badgeClass}">${starCount} Star${starCount === 1 ? '' : 's'} ${starsText}</span>
+                                            ${r.dateReceived ? `<span class="text-slate-400">• Received: ${escapeHtml(r.dateReceived)}</span>` : ''}
                                         </div>
                                         ${r.review ? `<p class="text-slate-700 dark:text-slate-300"><span class="font-semibold">Review:</span> ${escapeHtml(r.review)}</p>` : ''}
                                         ${r.feedback ? `<p class="text-slate-500 dark:text-slate-400"><span class="font-semibold">Feedback / Notes:</span> ${escapeHtml(r.feedback)}</p>` : ''}
